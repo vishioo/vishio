@@ -1,0 +1,371 @@
+#!/usr/bin/env python3
+"""
+Красный глаз из символов — плавная автоматическая анимация со свечением.
+
+Установка (один раз):   pip install pygame numpy
+Запуск:                 python red_eye.py
+
+Управление:  мышь — глаз следит за курсором (через 2.5 с он снова живёт сам)
+             клик — волна и расширение зрачка
+             F — полный экран,  Esc / Q — выход
+"""
+import colorsys
+import math
+import random
+
+import numpy as np
+import pygame
+
+# ----------------------------------------------------------------- настройки
+RAMP = " .'`,:;-~=+*coxXO#%&8@"          # символы от тёмных к яркому
+NL = len(RAMP) - 1
+NG = len(RAMP)
+TINT_HUE = [350, 2, 26, 14]                # малиновый, красный, оранжевый, раскалённый
+HL = 28                                    # уровней яркости на каждый оттенок
+FONTS = "consolas,dejavusansmono,menlo,liberationmono,couriernew,monospace"
+START_SIZE = (1280, 720)
+N_SPARKS = 170
+
+
+# ----------------------------------------------------------------- помощники
+def sm(a, b, x):
+    t = np.clip((x - a) / (b - a), 0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
+
+
+def ease(x):
+    return x * x * (3 - 2 * x)
+
+
+def clamp(v, a, b):
+    return a if v < a else b if v > b else v
+
+
+def make_styles():
+    out = []
+    for tint in range(4):
+        for h in range(HL):
+            k = h / (HL - 1)
+            if tint == 3:
+                light, sat = k * 0.92, 1 - k * 0.70
+            else:
+                light, sat = (k ** 1.05) * 0.66, 1 - max(0.0, k - 0.8) * 1.2
+            r, g, b = colorsys.hls_to_rgb(TINT_HUE[tint] / 360, light, sat)
+            out.append((int(r * 255), int(g * 255), int(b * 255)))
+    return out
+
+
+STYLES = make_styles()
+GLYPH_CACHE = {}
+
+
+def get_glyphs(fs):
+    """Заранее рисуем все символы всеми цветами (быстрая отрисовка кадра)."""
+    if fs not in GLYPH_CACHE:
+        font = pygame.font.SysFont(FONTS, fs)
+        table = []
+        for color in STYLES:
+            for c in RAMP:
+                table.append(None if c == " " else font.render(c, True, color).convert_alpha())
+        GLYPH_CACHE[fs] = (table, font.size("M")[0], font.get_linesize())
+    return GLYPH_CACHE[fs]
+
+
+# ------------------------------------------------------- поведение глаза
+class Eye:
+    def __init__(self):
+        self.ix = self.iy = self.vx = self.vy = 0.0
+        self.tx = self.ty = 0.0
+        self.next_look = 1.6
+        self.blink_t = -1.0
+        self.next_blink = 3.2
+        self.double = False
+        self.o = 0.0
+        self.pulse = 0.0
+        self.pt = 99.0
+        self.next_pulse = 6.0
+        self.mx = self.my = 0.0
+        self.mouse_t = -99.0
+        self.dil = 0.5
+
+    def trigger_pulse(self):
+        self.pulse, self.pt = 1.0, 0.0
+
+    def update(self, dt, t):
+        # взгляд: пружина без рывков
+        if t - self.mouse_t < 2.5:
+            self.tx, self.ty = self.mx, self.my
+        elif t > self.next_look:
+            if random.random() < 0.22:
+                self.tx = self.ty = 0.0
+                self.next_look = t + random.uniform(2.0, 3.8)
+            else:
+                self.tx = random.uniform(-0.42, 0.42)
+                self.ty = random.uniform(-0.2, 0.2)
+                self.next_look = t + random.uniform(0.9, 2.8)
+        k = 55.0
+        c = 2 * math.sqrt(k) * 0.98
+        self.vx += ((self.tx - self.ix) * k - self.vx * c) * dt
+        self.ix += self.vx * dt
+        self.vy += ((self.ty - self.iy) * k - self.vy * c) * dt
+        self.iy += self.vy * dt
+
+        # моргание: быстро закрывается, плавно открывается
+        o = 1.0
+        if self.blink_t < 0 and t > self.next_blink:
+            self.blink_t = 0.0
+            self.double = random.random() < 0.2
+        if self.blink_t >= 0:
+            self.blink_t += dt
+            b, D, Hd, U = self.blink_t, 0.10, 0.03, 0.20
+            if b < D:
+                o = 1 - ease(b / D)
+            elif b < D + Hd:
+                o = 0.0
+            elif b < D + Hd + U:
+                o = ease((b - D - Hd) / U)
+            else:
+                self.blink_t = -1.0
+                self.next_blink = t + (0.15 if self.double else random.uniform(2.8, 6.5))
+                self.double = False
+        self.o = o * ease(clamp((t - 0.3) / 2.4, 0.0, 1.0))   # плавное пробуждение
+
+        # дыхание зрачка и редкая пульсация с волной
+        if t > self.next_pulse:
+            self.trigger_pulse()
+            self.next_pulse = t + random.uniform(7, 12)
+        self.pulse *= math.exp(-dt * 1.1)
+        self.pt += dt
+        self.dil = 0.45 + 0.2 * math.sin(t * 0.7) + 0.5 * self.pulse
+
+
+# ------------------------------------------------------------ отрисовка
+class Renderer:
+    def __init__(self):
+        self.setup()
+        n = N_SPARKS
+        rng = np.random.default_rng()
+        self.pu, self.pv = rng.random(n), rng.random(n)
+        self.ps = rng.uniform(0.012, 0.05, n)
+        self.pph = rng.uniform(0, 6.28, n)
+        self.pb = rng.uniform(0.3, 0.9, n)
+        self.pk = np.array([3, 9, 11, 2] * (n // 4 + 1))[:n]
+        self.ptn = rng.choice([0, 1, 2, 2], n)
+
+    def setup(self):
+        self.screen = pygame.display.get_surface()
+        self.W, self.H = self.screen.get_size()
+        fs = max(8, round(self.W / 170 / 0.6))
+        self.glyphs, self.cw, self.ch = get_glyphs(fs)
+        self.cols = math.ceil(self.W / self.cw)
+        self.rows = math.ceil(self.H / self.ch)
+        self.A = min(self.W * 0.44, self.H * 0.78)
+        self.xs = (np.arange(self.cols) + 0.5) * self.cw
+        self.ys = (np.arange(self.rows) + 0.5) * self.ch
+        W, H = self.W, self.H
+        self.canvas = pygame.Surface((W, H)).convert()
+        self.sizes = [(max(1, W // 2), max(1, H // 2)),
+                      (max(1, W // 6), max(1, H // 6)),
+                      (max(1, W // 18), max(1, H // 18))]
+        nx = ((np.arange(W) - W / 2) / (W / 2))[:, None]
+        ny = ((np.arange(H) - H / 2) / (H / 2))[None, :]
+        r = np.hypot(nx, ny) / math.sqrt(2)
+        v = (1 - 0.8 * sm(0.42, 1.0, r)) * 255
+        arr = np.repeat(v.astype(np.uint8)[:, :, None], 3, axis=2)
+        self.vignette = pygame.surfarray.make_surface(arr)
+
+    # ---- поле яркости и оттенка для каждой клетки
+    def field(self, eye, t):
+        W, H, A = self.W, self.H, self.A
+        cx = W / 2 + math.sin(t * 0.4) * 0.006 * A
+        cy = H / 2 + math.cos(t * 0.33) * 0.008 * A
+        sc = A * (1 + 0.008 * math.sin(t * 1.3))
+        x, y = np.meshgrid((self.xs - cx) / sc, (self.ys - cy) / sc)
+
+        o, ix, iy, dil, pt = eye.o, eye.ix, eye.iy, eye.dil, eye.pt
+        iR = 0.34
+        pw, ph = 0.05 + 0.035 * dil, 0.17 + 0.07 * dil
+        top_shift = iy * 0.25
+        h1x, h1y = ix * 0.3 - 0.12, iy * 0.3 - 0.16
+        h2x, h2y = ix * 0.3 + 0.10, iy * 0.3 + 0.13
+        so = math.sqrt(o)
+
+        hv = np.zeros(x.shape)
+        tn = np.zeros(x.shape, dtype=np.int64)
+
+        def put(v, k):
+            m = v > hv
+            np.copyto(hv, v, where=m)
+            np.copyto(tn, k, where=m)
+
+        ax = np.abs(x)
+        rr = np.hypot(x, y)
+        ang = np.arctan2(y, x)
+
+        # дымка, лучи, волна
+        rays = (0.5 + 0.5 * np.sin(ang * 22 + np.sin(ang * 5 + t * 0.2) * 2 + t * 0.25)) ** 3
+        put(np.exp(-rr * 1.6) * (0.05 + 0.2 * rays * np.exp(-rr * 0.7)), 0)
+        put(np.exp(-((rr - 0.4 - pt * 1.1) / 0.045) ** 2) * math.exp(-pt * 1.2) * 0.6, 1)
+
+        # форма века
+        w = 1 - x * x
+        wpos = w > 0
+        wc = np.maximum(w, 0)
+        wp, wb = wc ** 0.85, wc ** 0.95
+        cl = 0.08 * wc ** 0.9
+        top = cl + (-0.5 * wp + top_shift * wc - cl) * o
+        bot = cl + (0.34 * wb + iy * 0.12 * wc - cl) * so
+        d = np.minimum(y - top, bot - y)
+        d = np.where(wpos, d, -np.hypot(ax - 1, y))
+        put(np.exp(-((y + 0.74 * wc ** 0.6 - top_shift) / 0.02) ** 2) * 0.38 * ((d < 0) & wpos), 0)
+
+        mask = sm(0.0, 0.014, d)
+        d_out = np.maximum(-d, 0)
+        put(np.exp(-d_out * 5) * (0.5 + 0.12 * math.sin(t * 1.7)) * (1 - mask) * 0.8, 1)   # свечение
+        put(np.exp(-d * d / 0.00048) * 0.95, 2)                                              # огненный край
+
+        # --- внутри глаза
+        ao = sm(0.0, 0.22, d)
+        dx, dy = x - ix, y - iy
+        r2 = np.hypot(dx, dy)
+        a = np.arctan2(dy, dx)
+
+        vn = (np.maximum(0, np.sin(a * 17 + np.sin(a * 5 + r2 * 8) * 1.4)) ** 10
+              * sm(iR * 1.15, iR * 2.1, r2) * (1 - sm(0.55, 1.0, r2)))
+        ih = 0.07 + 0.16 * ao * np.sqrt(wc) + vn * 0.5 * ao
+        ik = np.where(vn > 0.12, 1, 0)
+
+        ii = 1 - sm(iR * 0.98, iR * 1.04, r2)
+        tr = r2 / iR
+        f1 = 0.5 + 0.5 * np.sin(a * 30 + 3 * np.sin(a * 7 + tr * 5 + t * 0.3) + t * 0.12)
+        f2 = 0.5 + 0.5 * np.sin(a * 67 - tr * 10 + t * 0.2)
+        ring = np.exp(-((tr - 0.42) / 0.1) ** 2)
+        v = (0.26 + 0.3 * f1 + 0.14 * f2 + 0.4 * ring) * (1 - 0.85 * sm(0.74, 1.0, tr)) * (0.45 + 0.55 * ao)
+        ih = ih * (1 - ii) + v * ii
+        ik = np.where(ii > 0.5, np.where((ring > 0.45) | (f1 > 0.8), 2, 1), ik)
+
+        # зрачок-щель с огненным ободком
+        q = (dx / pw) ** 2 + (dy / ph) ** 2
+        ih = ih * (1 - sm(1.15, 0.85, q))
+        pr = 0.55 * np.exp(-((np.sqrt(q) - 1.12) / 0.22) ** 2)
+        m = pr > ih
+        ih, ik = np.where(m, pr, ih), np.where(m, 2, ik)
+
+        # блики
+        s1 = np.hypot(x - h1x, y - h1y)
+        s2 = np.hypot(x - h2x, y - h2y)
+        sp = np.maximum.reduce([sm(0.055, 0.03, s1), sm(0.03, 0.015, s2) * 0.85,
+                                0.3 * np.exp(-(s1 / 0.12) ** 2)])
+        m = sp > ih
+        ih, ik = np.where(m, sp, ih), np.where(m, 3, ik)
+
+        put(ih * mask, ik)
+        return np.minimum(hv, 1.0), tn
+
+    # ---- искры
+    def sparks(self, heat, tint, override, t, dt):
+        self.pv -= self.ps * dt
+        self.pu += np.sin(t * 0.7 + self.pph) * 0.02 * dt
+        gone = self.pv < -0.02
+        self.pv[gone] = 1.02
+        self.pu[gone] = np.random.random(int(gone.sum()))
+        col = (self.pu * self.cols).astype(int)
+        row = (self.pv * self.rows).astype(int)
+        ok = (col >= 0) & (col < self.cols) & (row >= 0) & (row < self.rows)
+        b = self.pb * (0.6 + 0.4 * np.sin(t * 4 + self.pph)) * sm(0, 0.15, self.pv) * sm(1, 0.85, self.pv)
+        ok &= b > heat[np.clip(row, 0, self.rows - 1), np.clip(col, 0, self.cols - 1)]
+        r, c = row[ok], col[ok]
+        heat[r, c] = b[ok]
+        tint[r, c] = self.ptn[ok]
+        override[r, c] = self.pk[ok]
+
+    # ---- кадр
+    def draw(self, eye, t, dt):
+        if self.screen.get_size() != (self.W, self.H):
+            self.setup()
+        heat, tint = self.field(eye, t)
+        override = np.full(heat.shape, -1, dtype=np.int64)
+        self.sparks(heat, tint, override, t, dt)
+
+        idx = np.minimum(NL, (heat ** 0.8 * (NL + 1)).astype(np.int64))
+        idx = np.where(override >= 0, override, idx)
+        level = np.minimum(HL - 1, (heat * HL).astype(np.int64))
+        style = tint * HL + level
+        rows_i, cols_i = np.nonzero((heat >= 0.035) & (idx > 0))
+        gi = (style[rows_i, cols_i] * NG + idx[rows_i, cols_i]).tolist()
+        px = (cols_i * self.cw).tolist()
+        py = (rows_i * self.ch).tolist()
+        g = self.glyphs
+        seq = [(g[i], (x, y)) for i, x, y in zip(gi, px, py)]
+
+        cv = self.canvas
+        cv.fill((0, 0, 0))
+        cv.blits(seq, doreturn=False)
+
+        # свечение (bloom): каскад уменьшенных копий, прибавляем поверх
+        s0 = pygame.transform.smoothscale(cv, self.sizes[0])
+        s1 = pygame.transform.smoothscale(s0, self.sizes[1])
+        s2 = pygame.transform.smoothscale(s1, self.sizes[2])
+        for s, k in ((s0, 130), (s1, 240), (s2, 255)):
+            s.fill((k, k, k), special_flags=pygame.BLEND_RGB_MULT)
+        scr = self.screen
+        scr.blit(cv, (0, 0))
+        for s in (s0, s1, s2):
+            scr.blit(pygame.transform.smoothscale(s, (self.W, self.H)), (0, 0),
+                     special_flags=pygame.BLEND_RGB_ADD)
+        scr.blit(self.vignette, (0, 0), special_flags=pygame.BLEND_RGB_MULT)
+
+
+# ------------------------------------------------------------------ main
+def main():
+    pygame.init()
+    pygame.display.set_caption("Red Eye")
+    pygame.display.set_mode(START_SIZE, pygame.RESIZABLE)
+    clock = pygame.time.Clock()
+    eye = Eye()
+    rend = Renderer()
+
+    hint_font = pygame.font.SysFont(FONTS, 15)
+    hint = hint_font.render("МЫШЬ - ГЛАЗ СЛЕДИТ ЗА ТОБОЙ   |   КЛИК - ПУЛЬС   |   F - ПОЛНЫЙ ЭКРАН   |   ESC - ВЫХОД",
+                            True, (122, 34, 34))
+    fullscreen = False
+    t0 = pygame.time.get_ticks()
+    running = True
+    while running:
+        dt = min(0.05, clock.tick(60) / 1000)
+        t = (pygame.time.get_ticks() - t0) / 1000
+
+        for ev in pygame.event.get():
+            if ev.type == pygame.QUIT:
+                running = False
+            elif ev.type == pygame.KEYDOWN:
+                if ev.key in (pygame.K_ESCAPE, pygame.K_q):
+                    running = False
+                elif ev.key in (pygame.K_f, pygame.K_F11):
+                    fullscreen = not fullscreen
+                    if fullscreen:
+                        pygame.display.set_mode((0, 0), pygame.FULLSCREEN)
+                    else:
+                        pygame.display.set_mode(START_SIZE, pygame.RESIZABLE)
+            elif ev.type == pygame.MOUSEMOTION:
+                eye.mx = clamp((ev.pos[0] - rend.W / 2) / (rend.W / 2) * 0.45, -0.42, 0.42)
+                eye.my = clamp((ev.pos[1] - rend.H / 2) / (rend.H / 2) * 0.24, -0.2, 0.2)
+                eye.mouse_t = t
+            elif ev.type == pygame.MOUSEBUTTONDOWN:
+                eye.trigger_pulse()
+
+        eye.update(dt, t)
+        rend.draw(eye, t, dt)
+
+        # подсказка плавно появляется и исчезает
+        a = ease(clamp((t - 3) / 1.5, 0, 1)) * (1 - ease(clamp((t - 11) / 2, 0, 1)))
+        if a > 0.01:
+            hint.set_alpha(int(220 * a))
+            rend.screen.blit(hint, ((rend.W - hint.get_width()) // 2, rend.H - 34))
+
+        pygame.display.flip()
+    pygame.quit()
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,426 @@
+#!/usr/bin/env python3
+"""
+Белый цветок на стебле с синими бликами, чёрный фон, свечение.
+Стебель вырастает, листья раскрываются, затем распускается цветок.
+
+Установка (один раз):   pip install pygame numpy
+Запуск:                 python white_flower.py
+
+Управление:  мышь — лепестки сдвигаются с параллаксом (без мыши цветок покачивается сам)
+             клик — волна света по цветку
+             F — полный экран,  Esc / Q — выход
+"""
+import colorsys
+import math
+import random
+
+import numpy as np
+import pygame
+
+# ----------------------------------------------------------------- настройки
+RAMP = " .'`,:;-~=+*coxXO#%&8@"           # символы от тёмных к яркому
+NL = len(RAMP) - 1
+NG = len(RAMP)
+HL = 28                                     # уровней яркости на оттенок
+COLS_TARGET = 300                           # число колонок символов (меньше = быстрее)
+FONTS = "consolas,dejavusansmono,menlo,liberationmono,couriernew,monospace"
+START_SIZE = (1280, 720)
+BG = (0, 0, 0)
+
+RF = 0.36                                   # радиус цветка (в половинах высоты окна) — делает его меньше/больше
+HEAD_Y = -0.32                              # высота центра цветка (-1 верх окна, +1 низ)
+YB = 1.12                                   # основание стебля (чуть ниже края окна)
+# слои лепестков: (число лепестков, относительный радиус, оттенок)
+LAYERS = [(16, 1.00, 1), (14, 0.86, 1), (12, 0.72, 2), (10, 0.58, 2), (8, 0.44, 2), (6, 0.31, 2)]
+# листья: (где на стебле 0..1, угол, длина, ширина)
+LEAVES = [(0.25, math.pi + 0.65, 0.40, 0.075), (0.47, -0.65, 0.35, 0.065), (0.64, math.pi + 0.95, 0.22, 0.045)]
+
+
+# ----------------------------------------------------------------- помощники
+def sm(a, b, x):
+    t = np.clip((x - a) / (b - a), 0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
+
+
+def ease(x):
+    return x * x * (3 - 2 * x)
+
+
+def ease_back(x):
+    return 1 + 2.70158 * (x - 1) ** 3 + 1.70158 * (x - 1) ** 2
+
+
+def clamp(v, a, b):
+    return a if v < a else b if v > b else v
+
+
+def stem_x(s, t):
+    """Изгиб стебля: s = 0 у основания, 1 у цветка."""
+    return (0.10 * np.sin(2.4 * s) + 0.035 * np.sin(t * 0.55 + s * 2.5)) * s
+
+
+def make_styles():
+    out = []
+    for tint in range(5):
+        for h in range(HL):
+            k = h / (HL - 1)
+            if tint == 0:                      # глубокий синий
+                hue, sat, light = 235, 1.0, (k ** 1.1) * 0.5
+            elif tint == 1:                    # бело-синий: тёмное — синее, яркое — белое
+                hue = 214
+                sat = clamp(1 - max(0.0, k - 0.45) * 1.9, 0.0, 1.0)
+                light = k * 0.58 + 0.40 * clamp((k - 0.55) / 0.45, 0.0, 1.0) ** 1.2
+            elif tint == 2:                    # холодный белый
+                hue, sat, light = 208, 0.55 * (1 - k) ** 1.5 + 0.03, (k ** 0.95) * 0.97
+            elif tint == 3:                    # сапфировые блики
+                hue, sat, light = 219, 0.92 - 0.25 * k, k * 0.70
+            else:                              # голубая искра
+                hue, sat, light = 192, 0.65 * (1 - k), (k ** 0.9) * 0.96
+            r, g, b = colorsys.hls_to_rgb(hue / 360, light, sat)
+            out.append((int(r * 255), int(g * 255), int(b * 255)))
+    return out
+
+
+STYLES = make_styles()
+GLYPH_CACHE = {}
+
+
+def get_glyphs(fs):
+    """Заранее рисуем все символы всеми цветами (быстрая отрисовка кадра)."""
+    if fs not in GLYPH_CACHE:
+        font = pygame.font.SysFont(FONTS, fs)
+        table = []
+        for color in STYLES:
+            for c in RAMP:
+                table.append(None if c == " " else font.render(c, True, color).convert_alpha())
+        GLYPH_CACHE[fs] = (table, font.size("M")[0], font.get_linesize())
+    return GLYPH_CACHE[fs]
+
+
+# ------------------------------------------------------- состояние цветка
+class Flower:
+    def __init__(self):
+        self.mx = self.my = 0.0
+        self.px = self.py = 0.0
+        self.mouse_t = -99.0
+        self.pulse_t = -99.0
+        self.next_pulse = 9.0
+
+    def pulse(self, t):
+        self.pulse_t = t
+
+    def update(self, dt, t):
+        if t - self.mouse_t < 3.0:
+            tx, ty = self.mx, self.my
+        else:
+            tx, ty = 0.6 * math.sin(t * 0.23), 0.5 * math.cos(t * 0.19)
+        k = 1 - math.exp(-dt * 3.0)
+        self.px += (tx - self.px) * k
+        self.py += (ty - self.py) * k
+        if t > self.next_pulse:
+            self.pulse(t)
+            self.next_pulse = t + random.uniform(6, 10)
+
+
+# ------------------------------------------------------------ отрисовка
+class Renderer:
+    def __init__(self):
+        self.setup()
+        rng = np.random.default_rng()
+        n = 90                                        # плывущие вверх искры
+        self.pu, self.pv = rng.random(n), rng.random(n)
+        self.ps = rng.uniform(0.01, 0.04, n)
+        self.pph = rng.uniform(0, 6.28, n)
+        self.pb = rng.uniform(0.25, 0.8, n)
+        self.pk = rng.choice([2, 9, 11, 3], n)
+        self.ptn = rng.choice([2, 2, 4, 3], n)
+        m = 16                                        # светлячки вокруг цветка
+        self.oa = rng.uniform(0, 6.28, m)
+        self.ow = rng.uniform(0.15, 0.45, m) * rng.choice([-1, 1], m)
+        self.orad = rng.uniform(0.55, 0.95, m)
+        self.oel = rng.uniform(0.7, 1.0, m)
+        self.hx, self.hy = 0.0, HEAD_Y
+
+    def setup(self):
+        self.screen = pygame.display.get_surface()
+        self.W, self.H = self.screen.get_size()
+        fs = max(7, round(self.W / COLS_TARGET / 0.6))
+        self.glyphs, self.cw, self.ch = get_glyphs(fs)
+        self.cols = math.ceil(self.W / self.cw)
+        self.rows = math.ceil(self.H / self.ch)
+        self.U = self.H / 2.0                          # единица длины = половина высоты окна
+        self.cx, self.cy = self.W / 2.0, self.H / 2.0
+        self.xs = (np.arange(self.cols) + 0.5) * self.cw
+        self.ys = (np.arange(self.rows) + 0.5) * self.ch
+        self.noise = np.random.default_rng(7).random((self.rows, self.cols))
+        W, H = self.W, self.H
+        self.canvas = pygame.Surface((W, H)).convert()
+        self.sizes = [(max(1, W // 2), max(1, H // 2)),
+                      (max(1, W // 6), max(1, H // 6)),
+                      (max(1, W // 18), max(1, H // 18))]
+        nx = ((np.arange(W) - W / 2) / (W / 2))[:, None]
+        ny = ((np.arange(H) - H / 2) / (H / 2))[None, :]
+        r = np.hypot(nx, ny) / math.sqrt(2)
+        v = (1 - 0.6 * sm(0.5, 1.0, r)) * 255
+        self.vignette = pygame.surfarray.make_surface(np.repeat(v.astype(np.uint8)[:, :, None], 3, axis=2))
+
+    def region(self, x0, y0, hw, hh):
+        """Прямоугольник клеток вокруг точки (в единицах U) — считаем только его."""
+        c0 = max(0, int((self.cx + (x0 - hw) * self.U) / self.cw))
+        c1 = min(self.cols, int((self.cx + (x0 + hw) * self.U) / self.cw) + 2)
+        r0 = max(0, int((self.cy + (y0 - hh) * self.U) / self.ch))
+        r1 = min(self.rows, int((self.cy + (y0 + hh) * self.U) / self.ch) + 2)
+        if c1 <= c0 or r1 <= r0:
+            return None
+        return slice(r0, r1), slice(c0, c1)
+
+    # ---- яркость и оттенок каждой клетки
+    def field(self, fl, t):
+        U = self.U
+        X, Y = np.meshgrid((self.xs - self.cx) / U, (self.ys - self.cy) / U)
+        heat = np.zeros(X.shape)
+        tint = np.zeros(X.shape, dtype=np.int64)
+        full = (slice(None), slice(None))
+
+        def put(v, k, sl=full):
+            hv = heat[sl]
+            m = v > hv
+            np.copyto(hv, v, where=m)
+            np.copyto(tint[sl], k, where=m)
+
+        hx, hy = float(stem_x(1.0, t)), HEAD_Y
+        self.hx, self.hy = hx, hy
+        tilt = 0.84 + 0.03 * math.sin(t * 0.4)
+        pt = t - fl.pulse_t
+        pr = pt * 0.7
+
+        # ===== стебель (растёт снизу вверх) =====
+        g = ease(clamp((t - 0.2) / 2.6, 0.0, 1.0))
+        y_grow = YB - g * (YB - hy)
+        sl = self.region(0.0, 0.4, 0.3, 0.85)
+        if sl:
+            xs_, ys_ = X[sl], Y[sl]
+            s = np.clip((YB - ys_) / (YB - hy), 0, 1)
+            w = 0.014 + 0.010 * (1 - s)
+            u = (xs_ - stem_x(s, t)) / w
+            inside = sm(1.0, 0.8, np.abs(u))
+            vis = sm(-0.012, 0.012, ys_ - y_grow) * (ys_ >= hy - 0.02)
+            cyl = np.sqrt(np.clip(1 - u * u, 0, 1))
+            val = 0.20 + 0.34 * cyl + 0.55 * np.exp(-((u + 0.45) / 0.2) ** 2)    # цилиндр с бликом
+            if g >= 1.0:                                                           # бегущий вверх огонёк
+                val = val + np.exp(-((s - (t * 0.32) % 1.6) / 0.05) ** 2) * 0.55
+            put(val * inside * vis, 1, sl)
+            if g < 1.0:                                                            # светящийся кончик
+                tip = np.exp(-((ys_ - y_grow) / 0.03) ** 2) * np.exp(-((xs_ - stem_x(s, t)) / 0.03) ** 2)
+                put(tip * 0.9, 4, sl)
+
+        # ===== листья =====
+        for i, (sa, th0, L0, W0) in enumerate(LEAVES):
+            gl = ease(clamp((t - 1.2 - 0.5 * i) / 1.8, 0.0, 1.0))
+            if gl <= 0 or g < sa:
+                continue
+            L, Wm = L0 * gl, W0 * gl
+            px, py = float(stem_x(sa, t)), YB - sa * (YB - hy)
+            th = th0 + 0.05 * math.sin(t * 0.8 + i * 1.7)
+            c, sn = math.cos(th), math.sin(th)
+            sl = self.region(px + c * L0 * 0.5, py + sn * L0 * 0.5, L0 * 0.75, L0 * 0.75)
+            if not sl:
+                continue
+            dx, dy = X[sl] - px, Y[sl] - py
+            u = dx * c + dy * sn
+            vv = (-dx * sn + dy * c) - 0.28 * u * u / L0 * c          # лист слегка поникает
+            ln = np.clip(u / L, 0, 1)
+            wd = Wm * np.sin(np.pi * ln) ** 0.75 * (1 - 0.25 * ln) + 1e-4
+            av = np.abs(vv)
+            m = sm(0, 0.008, wd - av) * (u > 0) * (u < L)
+            val = (0.22 + 0.32 * (1 - np.clip(av / wd, 0, 1)) ** 0.8
+                   + 0.35 * np.exp(-(vv / 0.006) ** 2)                        # средняя жилка
+                   + 0.7 * np.exp(-((wd - av) / 0.01) ** 2)                   # светящийся край
+                   + 0.07 * np.maximum(0, np.sin(u * 60 - av * 55)) * sm(0.1, 0.4, ln)
+                   + 0.55 * np.exp(-((ln - (t * 0.4 + i * 0.3) % 1.8) / 0.09) ** 2))
+            put(val * m, 1, sl)
+
+        # ===== свечение и волна вокруг цветка (на весь экран) =====
+        rnf = np.hypot((X - hx) / RF, (Y - hy) / (RF * tilt))
+        open_any = ease(clamp((t - 2.6) / 2.0, 0.0, 1.0))
+        put(np.exp(-np.maximum(rnf - 0.95, 0) * 3.2) * (0.10 + 0.04 * math.sin(t * 0.8)) * open_any, 1)
+        if pt < 7:
+            put(np.exp(-((rnf - pr) / 0.06) ** 2) * math.exp(-pt * 0.55) * 0.45, 4)
+        tw = np.maximum(0, np.sin(t * 2.2 + self.noise * 60)) ** 10 * (self.noise > 0.97)
+        put(tw * (0.18 + 0.75 * (rnf < 1.25)), 4)
+
+        # ===== цветок =====
+        sl = self.region(hx, hy, RF * 1.4, RF * 1.4)
+        if sl:
+            xn = (X[sl] - hx) / RF
+            yn = (Y[sl] - hy) / (RF * tilt)
+            hs, ts = heat[sl], tint[sl]
+            r0n = np.hypot(xn, yn)
+            a0n = np.arctan2(yn, xn)
+            wave = np.exp(-((r0n - pr) / 0.10) ** 2) * math.exp(-pt * 0.35) * 0.5 if pt < 9 else 0.0
+
+            op_last = 0.0
+            for i, (N, R, lt) in enumerate(LAYERS):
+                op = clamp((t - 2.6 - 0.4 * (len(LAYERS) - 1 - i)) / 2.4, 0.0, 1.0)
+                op_last = op
+                if op <= 0:
+                    continue
+                alpha = ease(min(1.0, op * 3))
+                s = ease_back(op) * (1 + 0.025 * math.sin(t * 0.9 - i * 0.6))
+                sh = (i - 1.5) * 0.05                       # параллакс слоёв
+                xx, yy = xn - fl.px * sh, yn - fl.py * sh
+                r = np.hypot(xx, yy)
+                a = np.arctan2(yy, xx)
+                d = 1 if i % 2 == 0 else -1
+                rot = i * 0.41 + d * t * (0.035 + 0.012 * i) + d * (1 - ease(op)) * 1.5   # спираль раскрытия
+
+                u = (a - rot) * N / (2 * math.pi)
+                dd = np.abs(u - np.floor(u) - 0.5) * 2      # 0 — середина лепестка, 1 — впадина
+                v = 0.55 - 0.27 * op
+                rl = R * s * (v + (1 - v) * (1 - dd ** 1.35))
+
+                edge = rl - r
+                m = sm(0.0, 0.02, edge) * alpha
+                tn = np.clip(r / np.maximum(rl, 1e-3), 0, 1)
+                val = (0.38 + 0.10 * (1 - dd) + 0.45 * tn ** 1.6                      # тело (почти белое)
+                       + np.exp(-(edge / 0.03) ** 2) * 0.95                           # светящийся край
+                       + np.exp(-(dd / 0.10) ** 2) * 0.25 * tn ** 0.7                 # средняя жилка
+                       + 0.05 * (0.5 + 0.5 * np.cos(dd * 14)) * sm(0.1, 0.3, tn)      # прожилки
+                       + wave * 0.55 + 0.03 * i)
+                glint = (sm(0.62, 0.92, 0.5 + 0.5 * np.sin(r * 26 - t * 1.2 + i * 1.3 + dd * 2.5))
+                         * sm(0.25, 0.5, tn))                                         # бегущие синие блики
+                shadow = np.where(edge < 0, np.exp(edge / 0.09), 0) * 0.55 * alpha   # тень на нижний слой
+                hs *= 1 - shadow
+                hs[:] = hs * (1 - m) + (val + glint * 0.10) * m
+                np.copyto(ts, lt, where=m > 0.5)
+                np.copyto(ts, 3, where=(m > 0.5) & (glint > 0.6))
+
+            # сердцевина и тычинки
+            cf = ease(op_last)
+            put(np.exp(-(r0n / (0.07 + 0.01 * math.sin(t * 2))) ** 2) * 1.25 * cf, 2, sl)
+            twinkle = 0.6 + 0.4 * np.sin(t * 3 + a0n * 5)
+            put(np.maximum(0, np.cos(a0n * 18 - t * 0.4)) ** 24 * np.exp(-((r0n - 0.16) / 0.04) ** 2) * twinkle * cf, 4, sl)
+            put(np.maximum(0, np.cos(a0n * 9 + t * 0.3 + 0.5)) ** 30 * np.exp(-((r0n - 0.24) / 0.045) ** 2) * 0.8 * cf, 3, sl)
+
+        return np.minimum(heat, 1.0), tint
+
+    # ---- искры вверх и светлячки с хвостами
+    def motes(self, heat, tint, override, t, dt):
+        self.pv -= self.ps * dt
+        self.pu += np.sin(t * 0.5 + self.pph) * 0.015 * dt
+        gone = self.pv < -0.02
+        self.pv[gone] = 1.02
+        self.pu[gone] = np.random.random(int(gone.sum()))
+        b = self.pb * (0.6 + 0.4 * np.sin(t * 3 + self.pph)) * sm(0, 0.15, self.pv) * sm(1, 0.85, self.pv)
+        col = (self.pu * self.cols).astype(int)
+        row = (self.pv * self.rows).astype(int)
+        self._stamp(heat, tint, override, row, col, b, self.ptn, self.pk)
+
+        open_any = ease(clamp((t - 3.5) / 2.0, 0.0, 1.0))
+        tr = np.arange(5)[None, :]
+        ang = (self.oa + self.ow * t)[:, None] - np.sign(self.ow)[:, None] * tr * 0.05
+        px = self.hx + np.cos(ang) * self.orad[:, None]
+        py = self.hy + np.sin(ang) * self.orad[:, None] * self.oel[:, None] * 0.85
+        col = ((px * self.U + self.cx) / self.cw).astype(int).ravel()
+        row = ((py * self.U + self.cy) / self.ch).astype(int).ravel()
+        br = np.broadcast_to(1.0 - tr * 0.2, px.shape).ravel() * 0.9 * open_any
+        head = np.broadcast_to(tr == 0, px.shape).ravel()
+        self._stamp(heat, tint, override, row, col, br, np.where(head, 4, 3), np.where(head, 3, 9))
+
+    def _stamp(self, heat, tint, override, row, col, b, tn, ch):
+        ok = (col >= 0) & (col < self.cols) & (row >= 0) & (row < self.rows)
+        row, col, b, tn, ch = row[ok], col[ok], b[ok], tn[ok], ch[ok]
+        win = b > heat[row, col]
+        row, col = row[win], col[win]
+        heat[row, col] = b[win]
+        tint[row, col] = tn[win]
+        override[row, col] = ch[win]
+
+    # ---- кадр
+    def draw(self, fl, t, dt):
+        if self.screen.get_size() != (self.W, self.H):
+            self.setup()
+        heat, tint = self.field(fl, t)
+        override = np.full(heat.shape, -1, dtype=np.int64)
+        self.motes(heat, tint, override, t, dt)
+
+        idx = np.minimum(NL, (heat ** 0.8 * (NL + 1)).astype(np.int64))
+        idx = np.where(override >= 0, override, idx)
+        level = np.minimum(HL - 1, (heat * HL).astype(np.int64))
+        style = tint * HL + level
+        rows_i, cols_i = np.nonzero((heat >= 0.035) & (idx > 0))
+        gi = (style[rows_i, cols_i] * NG + idx[rows_i, cols_i]).tolist()
+        px = (cols_i * self.cw).tolist()
+        py = (rows_i * self.ch).tolist()
+        g = self.glyphs
+        seq = [(g[i], (x, y)) for i, x, y in zip(gi, px, py)]
+
+        cv = self.canvas
+        cv.fill(BG)
+        cv.blits(seq, doreturn=False)
+
+        # свечение (bloom): каскад уменьшенных копий, прибавляем поверх
+        s0 = pygame.transform.smoothscale(cv, self.sizes[0])
+        s1 = pygame.transform.smoothscale(s0, self.sizes[1])
+        s2 = pygame.transform.smoothscale(s1, self.sizes[2])
+        for s, k in ((s0, 130), (s1, 230), (s2, 255)):
+            s.fill((k, k, k), special_flags=pygame.BLEND_RGB_MULT)
+        scr = self.screen
+        scr.blit(cv, (0, 0))
+        for s in (s0, s1, s2):
+            scr.blit(pygame.transform.smoothscale(s, (self.W, self.H)), (0, 0),
+                     special_flags=pygame.BLEND_RGB_ADD)
+        scr.blit(self.vignette, (0, 0), special_flags=pygame.BLEND_RGB_MULT)
+
+
+# ------------------------------------------------------------------ main
+def main():
+    pygame.init()
+    pygame.display.set_caption("White Flower")
+    pygame.display.set_mode(START_SIZE, pygame.RESIZABLE)
+    clock = pygame.time.Clock()
+    fl = Flower()
+    rend = Renderer()
+
+    hint = pygame.font.SysFont(FONTS, 15).render(
+        "МЫШЬ - ПАРАЛЛАКС   |   КЛИК - ВСПЫШКА   |   F - ПОЛНЫЙ ЭКРАН   |   ESC - ВЫХОД", True, (90, 120, 190))
+    fullscreen = False
+    t0 = pygame.time.get_ticks()
+    running = True
+    while running:
+        dt = min(0.05, clock.tick(60) / 1000)
+        t = (pygame.time.get_ticks() - t0) / 1000
+
+        for ev in pygame.event.get():
+            if ev.type == pygame.QUIT:
+                running = False
+            elif ev.type == pygame.KEYDOWN:
+                if ev.key in (pygame.K_ESCAPE, pygame.K_q):
+                    running = False
+                elif ev.key in (pygame.K_f, pygame.K_F11):
+                    fullscreen = not fullscreen
+                    if fullscreen:
+                        pygame.display.set_mode((0, 0), pygame.FULLSCREEN)
+                    else:
+                        pygame.display.set_mode(START_SIZE, pygame.RESIZABLE)
+            elif ev.type == pygame.MOUSEMOTION:
+                fl.mx = clamp((ev.pos[0] - rend.W / 2) / (rend.W / 2), -1, 1)
+                fl.my = clamp((ev.pos[1] - rend.H / 2) / (rend.H / 2), -1, 1)
+                fl.mouse_t = t
+            elif ev.type == pygame.MOUSEBUTTONDOWN:
+                fl.pulse(t)
+
+        fl.update(dt, t)
+        rend.draw(fl, t, dt)
+
+        a = ease(clamp((t - 8) / 1.5, 0, 1)) * (1 - ease(clamp((t - 16) / 2, 0, 1)))
+        if a > 0.01:
+            hint.set_alpha(int(220 * a))
+            rend.screen.blit(hint, ((rend.W - hint.get_width()) // 2, rend.H - 34))
+
+        pygame.display.flip()
+    pygame.quit()
+
+
+if __name__ == "__main__":
+    main()

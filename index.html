@@ -1,0 +1,730 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>vishio — портфолио</title>
+  <meta name="description" content="vishio: анимации из символов, сайты и исходный код. Связь через Discord: vishio_psycho." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+  <script>
+    window.__API_BASE__ = '';
+  </script>
+</head>
+<body>
+  <!-- анимированный фон: WebGL-сцена + слой частиц -->
+  <div class="bg" aria-hidden="true">
+    <img class="bg__fallback" src="./bg.jpg" alt="" onerror="this.style.display='none'" />
+    <canvas id="bg-gl"></canvas>
+    <canvas id="bg-fx"></canvas>
+    <div class="bg__shade"></div>
+  </div>
+
+  <header class="nav">
+    <button class="nav__logo" data-go="home" data-testid="link-home">vishio</button>
+    <nav class="nav__tabs" aria-label="Разделы">
+      <button class="tab is-active" data-go="home" data-testid="tab-home">Главная</button>
+      <button class="tab" data-go="works" data-testid="tab-works">Портфолио</button>
+      <button class="tab" data-go="files" data-testid="tab-files">Файлы</button>
+      <button class="tab" data-go="contact" data-testid="tab-contact">Связь</button>
+    </nav>
+    <div class="nav__right">
+      <button class="icon-btn" id="bg-toggle" aria-pressed="true" title="Анимация фона" data-testid="button-bg-toggle">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <div class="admin-bar" id="admin-bar" hidden>
+    <span class="dot"></span> Режим владельца
+    <button class="link-btn" id="btn-password" data-testid="button-change-password">Сменить пароль</button>
+    <button class="link-btn" id="btn-logout" data-testid="button-logout">Выйти</button>
+  </div>
+
+  <main>
+    <!-- ГЛАВНАЯ -->
+    <section class="view view--home is-active" id="view-home">
+      <div class="hero">
+        <h1 class="hero__title">vishio</h1>
+        <section class="music-player" aria-label="Музыкальный плеер">
+          <div class="music-player__info">
+            <span class="music-player__eyebrow">СЕЙЧАС ИГРАЕТ</span>
+            <strong>ONDA ANDAR — one way ticket</strong>
+          </div>
+          <div class="music-player__controls">
+            <button class="music-player__button" id="music-toggle" type="button" aria-label="Воспроизвести" disabled>▶</button>
+            <label class="music-player__volume" for="music-volume">
+              <span aria-hidden="true">♪</span>
+              <input id="music-volume" type="range" min="0" max="100" value="65" aria-label="Громкость" disabled>
+            </label>
+          </div>
+          <div id="music-youtube" class="music-player__youtube" aria-hidden="true"></div>
+          <span class="music-player__status" id="music-status" role="status">Загрузка плеера…</span>
+        </section>
+        <div class="hero__actions">
+          <button class="btn btn--primary" data-go="works" data-testid="button-open-works">Смотреть работы</button>
+          <button class="btn btn--ghost" data-go="contact" data-testid="button-open-contact">Написать в Discord</button>
+        </div>
+        <div class="hero__meta">
+          <span><b id="works-count">—</b> <span id="works-word">работ</span> в портфолио</span>
+          <span>Discord: <b>vishio_psycho</b></span>
+          <a class="hero__social" href="https://steamcommunity.com/id/vishio/" target="_blank" rel="noopener noreferrer">Steam: <b>vishio</b></a>
+        </div>
+      </div>
+    </section>
+
+    <!-- ПОРТФОЛИО -->
+    <section class="view" id="view-works">
+      <div class="page">
+        <div class="page__head">
+          <div>
+            <p class="eyebrow">работы</p>
+            <h2 class="page__title">Портфолио</h2>
+          </div>
+          <button class="btn btn--primary" id="btn-add-work" hidden data-testid="button-add-work">+ Добавить работу</button>
+        </div>
+        <div class="works" id="works" aria-live="polite"></div>
+      </div>
+    </section>
+
+    <!-- ФАЙЛЫ -->
+    <section class="view" id="view-files">
+      <div class="page page--narrow">
+        <div class="page__head">
+          <div>
+            <p class="eyebrow">загрузка</p>
+            <h2 class="page__title">Отправить файлы</h2>
+          </div>
+        </div>
+        <div class="panel upload" data-static-upload-notice><p><b>Приём файлов пока не подключён.</b></p><p>GitHub Pages не умеет сохранять отправленные посетителями файлы. Для этого нужен отдельный сервер или сервис приёма файлов.</p></div>
+        <form class="panel upload" id="upload-form" data-testid="form-upload">
+          <label class="drop" id="drop" data-testid="dropzone">
+            <input type="file" id="upload-input" name="files" multiple hidden data-testid="input-files" />
+            <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4m0 0-5 5m5-5 5 5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg>
+            <b>Перетащи файлы сюда</b>
+            <span>или нажми, чтобы выбрать · до 10 файлов, до 50 МБ каждый</span>
+          </label>
+          <ul class="picked" id="picked"></ul>
+          <div class="row">
+            <input class="input" name="name" placeholder="Твоё имя или ник в Discord" maxlength="80" data-testid="input-upload-name" />
+          </div>
+          <textarea class="input" name="message" rows="3" placeholder="Комментарий (необязательно)" maxlength="1000" data-testid="input-upload-message"></textarea>
+          <div class="progress" id="progress" hidden><div class="progress__bar"></div></div>
+          <button class="btn btn--primary" type="submit" data-testid="button-upload">Отправить</button>
+        </form>
+
+        <h3 class="sub-title">Твои загрузки</h3>
+        <div class="list" id="my-uploads" data-testid="list-my-uploads"></div>
+
+        <div id="inbox-admin" hidden>
+          <h3 class="sub-title">Входящие файлы (видишь только ты)</h3>
+          <div class="list" id="inbox" data-testid="list-inbox"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- СВЯЗЬ -->
+    <section class="view" id="view-contact">
+      <div class="page page--narrow">
+        <div class="page__head">
+          <div>
+            <p class="eyebrow">связь</p>
+            <h2 class="page__title">Написать мне</h2>
+          </div>
+        </div>
+        <div class="panel discord">
+          <svg class="discord__logo" viewBox="0 0 24 24" width="40" height="40" fill="currentColor" aria-hidden="true"><path d="M20.3 4.4A19.6 19.6 0 0 0 15.4 3l-.6 1.3a18 18 0 0 0-5.6 0L8.6 3a19.5 19.5 0 0 0-4.9 1.5C.6 9.1-.3 13.6.1 18a19.7 19.7 0 0 0 6 3l1.3-2a12.7 12.7 0 0 1-2-1l.5-.4a14 14 0 0 0 12.2 0l.5.4-2 1 1.3 2a19.6 19.6 0 0 0 6-3c.5-5.1-.8-9.6-3.6-13.6ZM8 15.3c-1.2 0-2.2-1.1-2.2-2.4S6.8 10.5 8 10.5s2.2 1.1 2.2 2.4-1 2.4-2.2 2.4Zm8 0c-1.2 0-2.2-1.1-2.2-2.4s1-2.4 2.2-2.4 2.2 1.1 2.2 2.4-1 2.4-2.2 2.4Z"/></svg>
+          <div class="discord__body">
+            <span class="eyebrow">Discord</span>
+            <b class="discord__name" data-testid="text-discord">vishio_psycho</b>
+            <p>Добавь в друзья по нику и напиши в личку: заказы, вопросы по коду, идеи.</p>
+          </div>
+          <div class="discord__actions">
+            <button class="btn btn--primary" id="copy-discord" data-testid="button-copy-discord">Скопировать ник</button>
+            <a class="btn btn--ghost" href="https://discord.com/app" target="_blank" rel="noopener" data-testid="link-discord">Открыть Discord</a>
+            <a class="btn btn--ghost" href="https://steamcommunity.com/id/vishio/" target="_blank" rel="noopener noreferrer" data-testid="link-steam">Steam</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <span>© vishio</span>
+    <button class="link-btn" id="btn-owner" data-testid="button-owner-login">
+      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+      Вход для владельца
+    </button>
+  </footer>
+
+  <!-- окно входа владельца -->
+  <dialog class="modal" id="login-modal">
+    <form class="modal__body" id="login-form" method="dialog">
+      <h3>Вход для владельца</h3>
+      <p class="muted">Добавлять и удалять работы может только владелец сайта.</p>
+      <input class="input" type="password" name="password" placeholder="Пароль" autocomplete="current-password" required data-testid="input-password" />
+      <p class="form-error" id="login-error"></p>
+      <div class="modal__actions">
+        <button class="btn btn--ghost" type="button" data-close>Отмена</button>
+        <button class="btn btn--primary" type="submit" data-testid="button-login">Войти</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- окно смены пароля -->
+  <dialog class="modal" id="password-modal">
+    <form class="modal__body" id="password-form" method="dialog">
+      <h3>Сменить пароль</h3>
+      <input class="input" type="password" name="current" placeholder="Текущий пароль" required />
+      <input class="input" type="password" name="next" placeholder="Новый пароль (от 8 символов)" minlength="8" required />
+      <p class="form-error" id="password-error"></p>
+      <div class="modal__actions">
+        <button class="btn btn--ghost" type="button" data-close>Отмена</button>
+        <button class="btn btn--primary" type="submit">Сохранить</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- окно добавления работы -->
+  <dialog class="modal modal--wide" id="work-modal">
+    <form class="modal__body" id="work-form" method="dialog" data-testid="form-add-work">
+      <h3>Новая работа</h3>
+      <div class="seg" role="radiogroup" aria-label="Тип работы">
+        <label><input type="radio" name="kind" value="animation" checked /> <span>Анимация (GIF)</span></label>
+        <label><input type="radio" name="kind" value="site" /> <span>Сайт (HTML-виджет)</span></label>
+      </div>
+      <input class="input" name="title" placeholder="Название" maxlength="120" required data-testid="input-work-title" />
+      <textarea class="input" name="description" rows="3" placeholder="Описание" maxlength="1000" data-testid="input-work-description"></textarea>
+      <input class="input" name="tags" placeholder="Теги через запятую: Python, pygame" data-testid="input-work-tags" />
+      <label class="file-field">
+        <span id="media-label">Превью: GIF-файл анимации</span>
+        <input type="file" name="media" accept=".gif,image/gif" required data-testid="input-work-media" />
+      </label>
+      <label class="file-field">
+        <span>Исходный код (можно несколько файлов)</span>
+        <input type="file" name="sources" multiple data-testid="input-work-sources" />
+      </label>
+      <div class="progress" id="work-progress" hidden><div class="progress__bar"></div></div>
+      <p class="form-error" id="work-error"></p>
+      <div class="modal__actions">
+        <button class="btn btn--ghost" type="button" data-close>Отмена</button>
+        <button class="btn btn--primary" type="submit" data-testid="button-save-work">Опубликовать</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+  <script src="bg.js"></script>
+  <script src="app.js"></script>
+  <script>
+    // Независимая навигация для статического GitHub Pages.
+    (() => {
+      const show = (name) => {
+        document.querySelectorAll(".view").forEach((section) => {
+          section.classList.toggle("is-active", section.id === `view-${name}`);
+        });
+        document.querySelectorAll(".tab").forEach((tab) => {
+          tab.classList.toggle("is-active", tab.dataset.go === name);
+        });
+        document.body.classList.toggle("on-home", name === "home");
+        window.scrollTo(0, 0);
+      };
+      document.addEventListener("click", (event) => {
+        const button = event.target.closest("[data-go]");
+        if (!button) return;
+        event.preventDefault();
+        show(button.dataset.go);
+      });
+    })();
+  </script>
+<script data-pplx-inline-edit>
+(function () {
+  if (window === window.top) return;
+
+  const allowedParentOrigins = ["https://www.perplexity.ai","https://perplexity.ai","https://testing.perplexity.ai","https://staging.perplexity.ai","https://*.preview.i.perplexity.ai","http://perplexity.localhost","http://localhost:1420","http://127.0.0.1:1420","http://localhost:3000","http://127.0.0.1:3000","http://localhost:5173","http://127.0.0.1:5173"];
+  const MAX_FONT_BYTES = 500 * 1024;
+  const MAX_TOTAL_FONT_BYTES = 2 * 1024 * 1024;
+  const DEFAULT_LINE_HEIGHT = 16;
+  let scrollForwarding = false;
+  let scrollRaf = 0;
+  let trustedTopOrigin = null;
+
+  // Allow entries like "https://*.preview.i.perplexity.ai" — the wildcard
+  // matches a single DNS label (no dots), so "https://*.foo" cannot stretch
+  // across multiple labels.
+  function matchesAllowedOrigin(origin) {
+    if (!origin) return false;
+    for (const entry of allowedParentOrigins) {
+      if (!entry.includes("*")) {
+        if (entry === origin) return true;
+        continue;
+      }
+      const pattern = new RegExp(
+        "^" +
+          entry.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, "[^.]+") +
+          "$",
+      );
+      if (pattern.test(origin)) return true;
+    }
+    return false;
+  }
+
+  // Trust decision: when the sender is same-origin-visible (event.origin is a
+  // real origin like https://www.perplexity.ai) we trust event.origin directly.
+  // When event.origin is "null" (opaque broker srcdoc), we fall back to the
+  // broker's stamped `parentOrigin` to identify the top window. The fallback
+  // is claim-only — we rely on the browser's native `targetOrigin` enforcement
+  // on the response path (see postToTrustedTop) to ensure replies can't be
+  // delivered to anyone but the actual top window of that claimed origin.
+  function getTrustedParentOrigin(event) {
+    const forwardedParentOrigin =
+      typeof event.data.parentOrigin === "string" ? event.data.parentOrigin : null;
+    const parentOrigin = event.origin === "null" ? forwardedParentOrigin : event.origin;
+    return matchesAllowedOrigin(parentOrigin) ? parentOrigin : null;
+  }
+
+  // All responses go to window.top with targetOrigin = the allowlisted origin.
+  // An attacker that iframes us inside their own null-origin broker can claim
+  // any parentOrigin they like, but the browser will drop the reply whenever
+  // the real top's origin doesn't match — so the screenshot never leaves.
+  function postToTrustedTop(message) {
+    if (!trustedTopOrigin) return;
+    try {
+      window.top.postMessage(message, trustedTopOrigin);
+    } catch (_error) {}
+  }
+
+  const PICK_CAPABILITIES = ["pick"];
+  const PICK_CHAIN_LENGTH = 4;
+  const PICK_MAX_TEXT_CHARS = 120;
+  const PICK_MAX_HTML_CHARS = 300;
+
+  function truncate(value, maxChars) {
+    return value.length > maxChars ? value.slice(0, maxChars - 1) + "…" : value;
+  }
+
+  function isPickableElement(element) {
+    return (
+      element instanceof Element &&
+      element !== document.documentElement &&
+      element !== document.body
+    );
+  }
+
+  function resolvePickTarget(x, y) {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+    const element = document.elementFromPoint(x, y);
+    return isPickableElement(element) ? element.closest("svg") || element : null;
+  }
+
+  function pickLabel(element) {
+    if (element.id) return element.localName + "#" + element.id;
+    return [element.localName].concat(Array.from(element.classList).slice(0, 2)).join(".");
+  }
+
+  // Only attributes that help find the element in source. data-* values and URL
+  // query strings or fragments can carry tokens.
+  const PICK_ATTRIBUTES = new Set([
+    "id",
+    "class",
+    "name",
+    "type",
+    "role",
+    "alt",
+    "aria-label",
+    "href",
+    "src",
+  ]);
+
+  function pickAttributeValue(attribute) {
+    return attribute.name === "href" || attribute.name === "src"
+      ? attribute.value.split(/[?#]/)[0]
+      : attribute.value;
+  }
+
+  function describePickElement(element) {
+    const chain = [];
+    for (
+      let current = element;
+      isPickableElement(current) && chain.length < PICK_CHAIN_LENGTH;
+      current = current.parentElement
+    ) {
+      chain.unshift(current);
+    }
+    const attributes = Array.from(element.attributes)
+      .filter((attribute) => PICK_ATTRIBUTES.has(attribute.name))
+      .map((attribute) => ` ${attribute.name}="${pickAttributeValue(attribute).replace(/"/g, "&quot;")}"`)
+      .join("");
+    const text = (element.innerText || element.textContent || "").replace(/\s+/g, " ").trim();
+    return {
+      chain: chain.map(pickLabel),
+      html: truncate(`<${element.localName}${attributes}>`, PICK_MAX_HTML_CHARS),
+      text: text ? truncate(text, PICK_MAX_TEXT_CHARS) : undefined,
+    };
+  }
+
+  // Hover asks once per frame, and innerText on a large section forces layout,
+  // so only the rect is re-read while the pointer stays on the same element.
+  // Clicks ask for fresh details since the page may have changed the element.
+  let lastPick = null;
+
+  function describePickTarget(element, fresh) {
+    if (fresh || lastPick?.element !== element) {
+      lastPick = { element, details: describePickElement(element) };
+    }
+    const rect = element.getBoundingClientRect();
+    return {
+      rect: { x: rect.left, y: rect.top, width: rect.width, height: rect.height },
+      ...lastPick.details,
+    };
+  }
+
+  function inlineAll(original, clone) {
+    if (original.nodeType !== 1 || clone.nodeType !== 1) return;
+
+    try {
+      const computedStyle = getComputedStyle(original);
+      // cssText on a computed style is the serialized declaration in modern
+      // Chromium/Safari — a single read beats enumerating ~400 longhand
+      // properties. Firefox returns "" here, so we fall back on empty.
+      const serialized = computedStyle.cssText;
+      if (serialized) {
+        clone.style.cssText = serialized;
+      } else {
+        const parts = new Array(computedStyle.length);
+        for (let index = 0; index < computedStyle.length; index += 1) {
+          const property = computedStyle[index];
+          parts[index] = `${property}:${computedStyle.getPropertyValue(property)};`;
+        }
+        clone.style.cssText = parts.join("");
+      }
+    } catch (_error) {}
+
+    const originalChildren = original.children;
+    const clonedChildren = clone.children;
+    for (
+      let index = 0;
+      index < originalChildren.length && index < clonedChildren.length;
+      index += 1
+    ) {
+      inlineAll(originalChildren[index], clonedChildren[index]);
+    }
+  }
+
+  function extractFontUrl(srcValue) {
+    const matches = [
+      ...srcValue.matchAll(
+        /url\(["']?([^"')]+)["']?\)(?:\s*format\(["']?([^"')]+)["']?\))?/gi,
+      ),
+    ];
+    if (matches.length === 0) return null;
+    const woff2 = matches.find((m) => m[2] && m[2].toLowerCase().includes("woff2"));
+    if (woff2) return woff2[1];
+    const woff = matches.find((m) => m[2] && m[2].toLowerCase().includes("woff"));
+    if (woff) return woff[1];
+    return matches[0][1];
+  }
+
+  // Cache resolved font URL -> data URI across captures. Fonts on a page
+  // essentially never change, and a batch run emits multiple captures back to
+  // back — without this we'd refetch + re-base64 every time.
+  const fontDataUriCache = new Map();
+  const SRC_DECLARATION_RE = /src\s*:\s*[^;}]+/i;
+
+  async function fetchAsDataUri(url) {
+    if (fontDataUriCache.has(url)) return fontDataUriCache.get(url);
+    let dataUri = null;
+    try {
+      const response = await fetch(url, { mode: "cors", credentials: "omit" });
+      if (response.ok) {
+        const blob = await response.blob();
+        if (blob.size <= MAX_FONT_BYTES) {
+          dataUri = await new Promise((resolve) => {
+            const reader = new FileReader();
+            reader.onloadend = () =>
+              resolve(typeof reader.result === "string" ? reader.result : null);
+            reader.onerror = () => resolve(null);
+            reader.readAsDataURL(blob);
+          });
+        }
+      }
+    } catch (_error) {
+      dataUri = null;
+    }
+    fontDataUriCache.set(url, dataUri);
+    return dataUri;
+  }
+
+  function collectFontFaceRuleTexts() {
+    const rules = [];
+    for (const sheet of document.styleSheets) {
+      let cssRules;
+      try {
+        cssRules = sheet.cssRules;
+      } catch (_error) {
+        continue;
+      }
+      if (!cssRules) continue;
+      for (const rule of cssRules) {
+        const cssText = rule.cssText || "";
+        if (cssText.startsWith("@font-face")) rules.push(cssText);
+      }
+    }
+    return rules;
+  }
+
+  async function buildInlinedFontCss() {
+    const ruleTexts = collectFontFaceRuleTexts();
+    if (ruleTexts.length === 0) return null;
+
+    const resolved = ruleTexts.map((cssText) => {
+      if (!SRC_DECLARATION_RE.test(cssText)) return null;
+      const srcMatch = cssText.match(/src\s*:\s*([^;}]+)[;}]/i);
+      if (!srcMatch) return null;
+      const url = extractFontUrl(srcMatch[1]);
+      if (!url) return null;
+      try {
+        return { cssText, url: new URL(url, document.baseURI).href };
+      } catch (_error) {
+        return null;
+      }
+    });
+
+    const dataUris = await Promise.all(
+      resolved.map((entry) => (entry ? fetchAsDataUri(entry.url) : Promise.resolve(null))),
+    );
+
+    const inlined = [];
+    let totalBytes = 0;
+    for (let index = 0; index < resolved.length; index += 1) {
+      const entry = resolved[index];
+      const dataUri = dataUris[index];
+      if (!entry || !dataUri) continue;
+      const approxBytes = dataUri.length * 0.75;
+      if (totalBytes + approxBytes > MAX_TOTAL_FONT_BYTES) break;
+      totalBytes += approxBytes;
+      inlined.push(entry.cssText.replace(SRC_DECLARATION_RE, `src: url("${dataUri}")`));
+    }
+    return inlined.length > 0 ? inlined.join("\n") : null;
+  }
+
+  function stripExternal(clone) {
+    const images = clone.querySelectorAll("img");
+    for (let index = 0; index < images.length; index += 1) {
+      const src = images[index].getAttribute("src");
+      if (src && !src.startsWith("data:")) images[index].removeAttribute("src");
+    }
+
+    const elements = clone.querySelectorAll("*");
+    for (let index = 0; index < elements.length; index += 1) {
+      const style = elements[index].style.cssText;
+      if (style && style.includes("url(")) {
+        elements[index].style.cssText = style.replace(
+          /url\(["']?(?!data:)[^)"']*["']?\)/gi,
+          "none",
+        );
+      }
+    }
+  }
+
+  function emitScroll() {
+    scrollRaf = 0;
+    if (!scrollForwarding) return;
+    postToTrustedTop({
+      type: "INLINE_EDIT_SCROLL",
+      scrollX: window.scrollX,
+      scrollY: window.scrollY,
+      capabilities: PICK_CAPABILITIES,
+    });
+  }
+
+  window.addEventListener(
+    "scroll",
+    function () {
+      if (!scrollForwarding || scrollRaf) return;
+      scrollRaf = requestAnimationFrame(emitScroll);
+    },
+    { passive: true, capture: true },
+  );
+
+  async function handleCaptureRequest(event) {
+    const requestId = event.data.requestId;
+    const scrollX = window.scrollX;
+    const scrollY = window.scrollY;
+    const width = window.innerWidth;
+    const height = window.innerHeight;
+
+    function postResult(dataUrl) {
+      postToTrustedTop({
+        type: "INLINE_EDIT_SCREENSHOT_RESULT",
+        requestId,
+        dataUrl,
+        scrollX,
+        scrollY,
+      });
+    }
+
+    try {
+      // Wait for any pending web fonts to resolve so both inline metrics and
+      // the @font-face inlining below see the same loaded faces.
+      if (document.fonts && document.fonts.ready) {
+        try {
+          await document.fonts.ready;
+        } catch (_error) {}
+      }
+
+      const clone = document.documentElement.cloneNode(true);
+      inlineAll(document.documentElement, clone);
+
+      const removedNodes = clone.querySelectorAll("script,link[rel=\"stylesheet\"],style");
+      for (let index = 0; index < removedNodes.length; index += 1) {
+        removedNodes[index].remove();
+      }
+
+      stripExternal(clone);
+
+      // Re-embed web fonts as data-URI @font-face rules so the SVG rasterizer
+      // can resolve them — external font URLs aren't fetched during
+      // foreignObject rendering, which would otherwise force a fallback face
+      // and change text metrics.
+      const inlinedFontCss = await buildInlinedFontCss();
+      if (inlinedFontCss) {
+        const styleEl = document.createElement("style");
+        styleEl.textContent = inlinedFontCss;
+        const head = clone.querySelector("head");
+        if (head) head.appendChild(styleEl);
+        else clone.insertBefore(styleEl, clone.firstChild);
+      }
+
+      const html = new XMLSerializer().serializeToString(clone);
+      const svg =
+        `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">` +
+        '<foreignObject width="100%" height="100%">' +
+        `<div xmlns="http://www.w3.org/1999/xhtml" style="width:${width}px;height:${height}px;overflow:hidden">` +
+        `<div style="position:relative;left:-${scrollX}px;top:-${scrollY}px">` +
+        html +
+        "</div></div></foreignObject></svg>";
+      const svgUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+      const image = new Image();
+      image.onload = function () {
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        canvas.getContext("2d").drawImage(image, 0, 0);
+        postResult(canvas.toDataURL("image/png"));
+      };
+      image.onerror = function () {
+        postResult(null);
+      };
+      image.src = svgUrl;
+    } catch (_error) {
+      postResult(null);
+    }
+  }
+
+  window.addEventListener("message", function (event) {
+    if (!event.data) return;
+    // Only accept messages from the direct parent frame. Blocks sibling /
+    // unrelated-window postMessage senders that could otherwise reach us.
+    if (event.source !== window.parent) return;
+
+    const trustedParentOrigin = getTrustedParentOrigin(event);
+    if (!trustedParentOrigin) return;
+    trustedTopOrigin = trustedParentOrigin;
+
+    if (event.data.type === "INLINE_EDIT_PICK") {
+      const element = resolvePickTarget(event.data.x, event.data.y);
+      postToTrustedTop({
+        type: "INLINE_EDIT_PICK_RESULT",
+        seq: event.data.seq,
+        target: element ? describePickTarget(element, event.data.fresh === true) : null,
+      });
+      return;
+    }
+
+    if (event.data.type === "INLINE_EDIT_SCROLL_START") {
+      scrollForwarding = true;
+      emitScroll();
+      return;
+    }
+
+    if (event.data.type === "INLINE_EDIT_SCROLL_STOP") {
+      scrollForwarding = false;
+      if (scrollRaf) cancelAnimationFrame(scrollRaf);
+      scrollRaf = 0;
+      return;
+    }
+
+    if (event.data.type === "INLINE_EDIT_SCROLL_BY") {
+      const { deltaX, deltaY, deltaMode } = event.data;
+      if (!scrollForwarding || !Number.isFinite(deltaX) || !Number.isFinite(deltaY)) return;
+      if (deltaMode !== 0 && deltaMode !== 1 && deltaMode !== 2) return;
+      const lineHeight =
+        parseFloat(getComputedStyle(document.documentElement).lineHeight) || DEFAULT_LINE_HEIGHT;
+      const scaleX = deltaMode === 1 ? lineHeight : deltaMode === 2 ? window.innerWidth : 1;
+      const scaleY = deltaMode === 1 ? lineHeight : deltaMode === 2 ? window.innerHeight : 1;
+      // The selection overlay receives the wheel event instead of this iframe.
+      // Instant scrolling preserves trackpad deltas even on smooth-scroll sites.
+      window.scrollBy({ left: deltaX * scaleX, top: deltaY * scaleY, behavior: "instant" });
+      emitScroll();
+      return;
+    }
+
+    if (event.data.type !== "INLINE_EDIT_CAPTURE_REQUEST") return;
+
+    handleCaptureRequest(event);
+  });
+})();
+
+
+</script>
+<script>
+(() => {
+  const toggle = document.getElementById("music-toggle");
+  const volume = document.getElementById("music-volume");
+  const status = document.getElementById("music-status");
+  if (!toggle || !volume || !status) return;
+  let player;
+  let ready = false;
+  window.onYouTubeIframeAPIReady = () => {
+    player = new YT.Player("music-youtube", {
+      videoId: "g_6l0XkQd4w",
+      playerVars: { autoplay: 0, controls: 0, modestbranding: 1, rel: 0, playsinline: 1 },
+      events: {
+        onReady: () => {
+          ready = true;
+          toggle.disabled = false;
+          volume.disabled = false;
+          player.setVolume(Number(volume.value));
+          status.textContent = "Готово к воспроизведению";
+        },
+        onStateChange: event => {
+          const playing = event.data === YT.PlayerState.PLAYING;
+          toggle.textContent = playing ? "Ⅱ" : "▶";
+          toggle.setAttribute("aria-label", playing ? "Пауза" : "Воспроизвести");
+          if (playing) status.textContent = "Воспроизводится";
+          else if (event.data === YT.PlayerState.PAUSED) status.textContent = "Пауза";
+          else if (event.data === YT.PlayerState.ENDED) status.textContent = "Трек завершён";
+        },
+        onError: () => { status.textContent = "Видео недоступно для воспроизведения"; }
+      }
+    });
+  };
+  toggle.addEventListener("click", () => {
+    if (!ready) return;
+    if (player.getPlayerState() === YT.PlayerState.PLAYING) player.pauseVideo();
+    else player.playVideo();
+  });
+  volume.addEventListener("input", () => { if (ready) player.setVolume(Number(volume.value)); });
+  const api = document.createElement("script");
+  api.src = "https://www.youtube.com/iframe_api";
+  document.head.appendChild(api);
+})();
+</script>
+<script>document.documentElement.classList.add("github-pages-static");</script>
+</body>
+</html>
